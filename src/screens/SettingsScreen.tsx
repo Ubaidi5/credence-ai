@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { IconFolder } from "../components/icons";
+import { IconChevron, IconFolder } from "../components/icons";
 import { ensureColibri, refreshColibri, setupLabel, useColibri } from "../lib/colibri";
 import { invoke, isTauri } from "../lib/platform";
+import { engineOrder } from "../lib/search/coordinator";
+import { DEFAULT_ENGINE_ORDER, ENGINE_INFO } from "../lib/search/registry";
+import type { EngineId } from "../lib/search/types";
 import type { Settings } from "../lib/settings";
 
 interface Props {
@@ -51,6 +54,98 @@ function Segmented<T extends string>(p: { value: T; options: { value: T; label: 
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-start justify-between gap-4">
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{label}</span>
+        {hint && <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{hint}</span>}
+      </span>
+      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+      <span className="relative mt-0.5 h-6 w-11 shrink-0 rounded-full bg-zinc-300 transition-colors peer-checked:bg-brand-600 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5 dark:bg-zinc-700" />
+    </label>
+  );
+}
+
+/** Engine order (tried top to bottom), on/off, and the optional API keys. */
+function SearchEngines({ settings: s, update }: Props) {
+  const order = [...new Set([...s.searchEngines, ...DEFAULT_ENGINE_ORDER])];
+  const active = engineOrder(s).filter((id) => {
+    const k = ENGINE_INFO[id].key;
+    return !k || !!s[k].trim();
+  });
+  const move = (id: EngineId, by: -1 | 1) => {
+    const next = [...order];
+    const i = next.indexOf(id);
+    const j = i + by;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    update({ searchEngines: next });
+  };
+  const setOn = (id: EngineId, on: boolean) =>
+    update({ searchOff: on ? s.searchOff.filter((x) => x !== id) : [...new Set([...s.searchOff, id])] });
+  const iconBtn =
+    "grid size-8 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:pointer-events-none disabled:opacity-30 dark:hover:bg-zinc-800 dark:hover:text-zinc-100";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <p className="text-sm font-medium">Search engines</p>
+        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+          Tried from top to bottom. If one is busy or asks for a CAPTCHA, Credence moves to the next one by itself.
+        </p>
+      </div>
+      <ol className="flex flex-col divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+        {order.map((id, i) => {
+          const info = ENGINE_INFO[id];
+          const on = !s.searchOff.includes(id);
+          const keyField = info.key;
+          const missingKey = keyField ? !s[keyField].trim() : false;
+          const rank = active.indexOf(id);
+          return (
+            <li key={id} className="flex flex-col gap-2 p-3">
+              <div className="flex items-center gap-2 sm:gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-100 text-xs font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                  {on && !missingKey ? rank + 1 : "–"}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{info.label}</p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">{missingKey && on ? "Add a key below to use it." : info.hint}</p>
+                </div>
+                <div className="flex shrink-0 items-center">
+                  <button type="button" className={iconBtn} disabled={i === 0} onClick={() => move(id, -1)} aria-label={`Move ${info.label} up`}>
+                    <IconChevron width={16} height={16} className="rotate-180" />
+                  </button>
+                  <button type="button" className={iconBtn} disabled={i === order.length - 1} onClick={() => move(id, 1)} aria-label={`Move ${info.label} down`}>
+                    <IconChevron width={16} height={16} />
+                  </button>
+                </div>
+                <label className="shrink-0 cursor-pointer">
+                  <input type="checkbox" role="switch" aria-label={`Use ${info.label}`} checked={on} onChange={(e) => setOn(id, e.target.checked)} className="peer sr-only" />
+                  <span className="relative block h-6 w-11 rounded-full bg-zinc-300 transition-colors peer-checked:bg-brand-600 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5 dark:bg-zinc-700" />
+                </label>
+              </div>
+              {keyField && on && (
+                <input
+                  className={input}
+                  type="password"
+                  value={s[keyField]}
+                  onChange={(e) => update({ [keyField]: e.target.value })}
+                  placeholder={id === "tavily" ? "Tavily API key (free at tavily.com)" : "Brave Search API key"}
+                  aria-label={`${info.label} API key`}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">Keys are saved only on this computer.</p>
     </div>
   );
 }
@@ -188,26 +283,30 @@ export function SettingsScreen({ settings: s, update }: Props) {
       </Section>
 
       <Section title="Web search" text="The agent searches the web and reads the best pages before answering.">
-        <Segmented
-          label="Search provider"
-          value={s.searchProvider}
-          onChange={(v) => update({ searchProvider: v })}
-          options={[
-            { value: "duckduckgo", label: "DuckDuckGo (free)" },
-            { value: "brave", label: "Brave Search API" },
-          ]}
+        <SearchEngines settings={s} update={update} />
+        <Toggle
+          label="Search by itself for fresh questions"
+          hint="Prices, weather, news, “today”, “latest”: Credence searches first, even if the model would answer from memory. Helps small models."
+          checked={s.searchAuto}
+          onChange={(v) => update({ searchAuto: v })}
         />
-        {s.searchProvider === "brave" && (
-          <Field label="Brave Search API key" hint="Get a free key at brave.com/search/api. Saved only on this computer.">
-            <input
-              className={input}
-              type="password"
-              value={s.braveKey}
-              onChange={(e) => update({ braveKey: e.target.value })}
-              autoComplete="off"
-            />
-          </Field>
-        )}
+        <Toggle
+          label="Add news for news questions"
+          hint="Adds the newest articles from Bing News, with dates."
+          checked={s.searchNews}
+          onChange={(v) => update({ searchNews: v })}
+        />
+        <Toggle
+          label="Add Wikipedia for “who is / what is” questions"
+          checked={s.searchWikipedia}
+          onChange={(v) => update({ searchWikipedia: v })}
+        />
+        <Toggle
+          label="Show the check window when needed"
+          hint="If every engine asks for a CAPTCHA, Credence opens a small window so you can solve it once. Off: Credence answers without web results instead."
+          checked={s.searchShowCaptcha}
+          onChange={(v) => update({ searchShowCaptcha: v })}
+        />
         <Field label={`Pages to read per search: ${s.searchAutoRead}`} hint="More pages = better answers, but slower. 2 is a good balance.">
           <input
             type="range"

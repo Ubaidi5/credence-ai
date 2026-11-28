@@ -1,79 +1,10 @@
 import { webFetch } from "./platform";
 
-export interface SearchResult {
-  title: string;
-  url: string;
-  snippet: string;
-}
-
 const decode = (s: string) => {
   const t = document.createElement("textarea");
   t.innerHTML = s;
   return t.value;
 };
-
-function ddgTarget(href: string): string {
-  try {
-    const u = new URL(href, "https://duckduckgo.com");
-    const real = u.searchParams.get("uddg");
-    return real ? decodeURIComponent(real) : u.href;
-  } catch {
-    return href;
-  }
-}
-
-async function duckduckgo(query: string, limit: number): Promise<SearchResult[]> {
-  const page = await webFetch("https://html.duckduckgo.com/html/", { form: [["q", query], ["kl", "wt-wt"]] });
-  const doc = new DOMParser().parseFromString(page.body, "text/html");
-  let results: SearchResult[] = [...doc.querySelectorAll(".result")]
-    .filter((r) => !r.classList.contains("result--ad"))
-    .map((r) => {
-      const a = r.querySelector<HTMLAnchorElement>("a.result__a");
-      return {
-        title: decode(a?.textContent?.trim() ?? ""),
-        url: ddgTarget(a?.getAttribute("href") ?? ""),
-        snippet: decode(r.querySelector(".result__snippet")?.textContent?.trim() ?? ""),
-      };
-    });
-
-  if (results.length === 0) {
-    // Lite version as a fallback (different markup).
-    const lite = await webFetch("https://lite.duckduckgo.com/lite/", { form: [["q", query]] });
-    const ldoc = new DOMParser().parseFromString(lite.body, "text/html");
-    const links = [...ldoc.querySelectorAll<HTMLAnchorElement>("a.result-link")];
-    const snippets = [...ldoc.querySelectorAll("td.result-snippet")];
-    results = links.map((a, i) => ({
-      title: a.textContent?.trim() ?? "",
-      url: ddgTarget(a.getAttribute("href") ?? ""),
-      snippet: snippets[i]?.textContent?.trim() ?? "",
-    }));
-  }
-  return results.filter((r) => r.url.startsWith("http") && !r.url.includes("duckduckgo.com/y.js")).slice(0, limit);
-}
-
-async function brave(query: string, limit: number, key: string): Promise<SearchResult[]> {
-  const page = await webFetch(
-    `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit}`,
-    { headers: [["Accept", "application/json"], ["X-Subscription-Token", key]] },
-  );
-  if (page.status !== 200) throw new Error(`Brave Search returned ${page.status}. Check the API key in Settings.`);
-  const data = JSON.parse(page.body) as { web?: { results?: { title: string; url: string; description: string }[] } };
-  const strip = (s: string) => s.replace(/<[^>]+>/g, "");
-  return (data.web?.results ?? []).slice(0, limit).map((r) => ({
-    title: strip(r.title),
-    url: r.url,
-    snippet: decode(strip(r.description ?? "")),
-  }));
-}
-
-export async function search(
-  query: string,
-  opts: { limit?: number; provider: "duckduckgo" | "brave"; braveKey?: string },
-): Promise<SearchResult[]> {
-  const limit = opts.limit ?? 6;
-  if (opts.provider === "brave" && opts.braveKey) return brave(query, limit, opts.braveKey);
-  return duckduckgo(query, limit);
-}
 
 export interface PageText {
   url: string;

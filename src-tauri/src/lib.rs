@@ -1,3 +1,4 @@
+mod browser_search;
 mod colibri_setup;
 mod downloads;
 mod engine;
@@ -211,6 +212,7 @@ async fn web_fetch(
     url: String,
     form: Option<Vec<(String, String)>>,
     headers: Option<Vec<(String, String)>>,
+    json: Option<serde_json::Value>,
 ) -> Result<WebPage, String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("Only http(s) links can be opened.".into());
@@ -220,9 +222,10 @@ async fn web_fetch(
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
-    let mut req = match form {
-        Some(f) => client.post(&url).form(&f),
-        None => client.get(&url),
+    let mut req = match (form, json) {
+        (_, Some(j)) => client.post(&url).json(&j),
+        (Some(f), None) => client.post(&url).form(&f),
+        (None, None) => client.get(&url),
     };
     for (k, v) in headers.unwrap_or_default() {
         req = req.header(k, v);
@@ -331,6 +334,13 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .manage(engine::Engine::default())
         .manage(InstallLock::default())
+        .manage(browser_search::SearchBrowser::default())
+        .on_window_event(|window, event| {
+            // The hidden search window must not keep the app alive.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .setup(|app| {
             #[cfg(desktop)]
             app.handle()
@@ -367,6 +377,7 @@ pub fn run() {
             workspace_read,
             workspace_list,
             web_fetch,
+            browser_search::browser_search,
             open_folder,
             open_url
         ])

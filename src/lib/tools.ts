@@ -2,7 +2,10 @@ import type { Memory, Source, Store } from "./db";
 import type { ToolSchema } from "./llm";
 import { invoke, isTauri, uid } from "./platform";
 import type { Settings } from "./settings";
-import { readPage, relevantExcerpt, search, type SearchResult } from "./web";
+import { searchWeb } from "./search/coordinator";
+import { providerLabel } from "./search/registry";
+import type { SearchHit } from "./search/types";
+import { readPage, relevantExcerpt } from "./web";
 
 export interface PermissionRequest {
   title: string;
@@ -49,11 +52,20 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 // ---- Browser preview stand-ins ----
 const demoFiles = new Map<string, string>();
-const demoResults = (q: string): SearchResult[] => [
-  { title: `${q} - Wikipedia`, url: "https://en.wikipedia.org/wiki/Special:Search", snippet: "Demo result. In the desktop app this is a real web search." },
-  { title: `Latest on ${q}`, url: "https://news.ycombinator.com/", snippet: "Second demo result with a short snippet." },
-  { title: `${q} explained`, url: "https://developer.mozilla.org/", snippet: "Third demo result." },
+const demoResults = (q: string): SearchHit[] => [
+  { title: `${q} - Wikipedia`, url: "https://en.wikipedia.org/wiki/Special:Search", snippet: "Demo result. In the desktop app this is a real web search.", source: "wikipedia" },
+  { title: `Latest on ${q}`, url: "https://news.ycombinator.com/", snippet: "Second demo result with a short snippet.", source: "google" },
+  { title: `${q} explained`, url: "https://developer.mozilla.org/", snippet: "Third demo result.", source: "bing" },
 ];
+
+const REASON: Record<string, string> = {
+  captcha: "asked for a CAPTCHA",
+  rate_limit: "is busy (too many searches)",
+  no_key: "needs an API key",
+  unavailable: "is not available here",
+  network: "did not answer",
+  skipped: "was skipped",
+};
 
 // ---------------------------------------------------------------------------
 
@@ -71,15 +83,20 @@ const webSearch: Tool = {
     const query = str(a.query).trim();
     if (!query) return fail("query is empty");
     const { settings } = ctx;
-    let results: SearchResult[];
-    try {
-      results = isTauri()
-        ? await search(query, { provider: settings.searchProvider, braveKey: settings.braveKey, limit: 6 })
-        : demoResults(query);
-    } catch (e) {
-      return fail(`search failed: ${String(e)}`);
+    let results: SearchHit[];
+    let answer: string | undefined;
+    if (isTauri()) {
+      // The search module picks engines, falls back and merges; see lib/search/coordinator.ts.
+      const out = await searchWeb(query, settings, { limit: 6 });
+      results = out.hits;
+      answer = out.answer;
+      if (!results.length && !answer) {
+        const why = out.failures.map((f) => `${providerLabel(f.id)} ${REASON[f.reason] ?? f.reason}`).join(", ");
+        return ok(`No results for "${query}"${why ? ` (${why})` : ""}. Try other words, or answer from what you know and say it may be out of date.`);
+      }
+    } else {
+      results = demoResults(query);
     }
-    if (results.length === 0) return ok(`No results for "${query}". Try other words.`);
 
     const toRead = isTauri() ? Math.min(Math.max(settings.searchAutoRead, 0), 3) : 0;
     const pages = await Promise.all(
@@ -92,8 +109,9 @@ const webSearch: Tool = {
 
     const lines = results.map((r, i) => {
       const excerpt = pages[i];
+      const from = [providerLabel(r.source), r.date].filter(Boolean).join(", ");
       return [
-        `[${i + 1}] ${r.title}`,
+        `[${i + 1}] ${r.title} (${from})`,
         `URL: ${r.url}`,
         r.snippet && `Snippet: ${r.snippet}`,
         excerpt && `Page text:\n${excerpt}`,
@@ -101,8 +119,9 @@ const webSearch: Tool = {
         .filter(Boolean)
         .join("\n");
     });
+    const head = answer ? `Quick answer from the search engine (check it against the sources):\n${answer}\n\n` : "";
     return ok(
-      `Results for "${query}". Cite sources as [n] in your answer.\n\n${lines.join("\n\n")}`,
+      `Results for "${query}". Cite sources as [n] in your answer.\n\n${head}${lines.join("\n\n")}`,
       results.map((r) => ({ title: r.title, url: r.url })),
     );
   },

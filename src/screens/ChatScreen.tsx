@@ -19,6 +19,7 @@ import {
   IconWarn,
 } from "../components/icons";
 import { asksForSearch, runAgent } from "../lib/agent";
+import { needsFreshInfo } from "../lib/search/intent";
 import { getStore, type ChatMessage, type Conversation, type Source, type Store } from "../lib/db";
 import type { Downloads } from "../lib/downloads";
 import type { Engine } from "../lib/engine";
@@ -158,7 +159,7 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
         history,
         askPermission,
         signal: ctrl.signal,
-        forceSearch: webOn || asksForSearch(text),
+        forceSearch: webOn || asksForSearch(text) || (settings.searchAuto && needsFreshInfo(text)),
         onMessage: (m) => {
           const i = produced.findIndex((x) => x.id === m.id);
           if (i === -1) produced.push(m);
