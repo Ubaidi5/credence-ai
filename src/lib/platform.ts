@@ -21,13 +21,17 @@ export interface WebPage {
 /** Fetches a web page through Rust (desktop) or the browser (preview, may hit CORS). */
 export async function webFetch(
   url: string,
-  opts: { form?: [string, string][]; headers?: [string, string][] } = {},
+  opts: { form?: [string, string][]; headers?: [string, string][]; json?: unknown } = {},
 ): Promise<WebPage> {
-  if (isTauri()) return invoke<WebPage>("web_fetch", { url, form: opts.form ?? null, headers: opts.headers ?? null });
+  if (isTauri()) {
+    return invoke<WebPage>("web_fetch", { url, form: opts.form ?? null, headers: opts.headers ?? null, json: opts.json ?? null });
+  }
+  const headers = Object.fromEntries(opts.headers ?? []);
+  if (opts.json !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(url, {
-    method: opts.form ? "POST" : "GET",
-    headers: Object.fromEntries(opts.headers ?? []),
-    body: opts.form ? new URLSearchParams(opts.form) : undefined,
+    method: opts.form || opts.json !== undefined ? "POST" : "GET",
+    headers,
+    body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.form ? new URLSearchParams(opts.form) : undefined,
   });
   return { status: res.status, finalUrl: res.url, contentType: res.headers.get("content-type") ?? "", body: await res.text() };
 }
