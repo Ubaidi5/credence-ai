@@ -9,7 +9,7 @@ Requirements and the fit-score formula: [docs/mvp-requirements-and-hardware-mode
 - Hardware scan in Rust (`src-tauri/src/hardware.rs`): CPU, RAM, GPU, models drive.
 - Fit score (`src/lib/fit.ts`) with unit tests (`src/lib/fit.test.ts`).
 - Responsive app shell and Models screen with the Recommended list.
-- Model downloads from Hugging Face (`src-tauri/src/downloads.rs`): resume after pause or restart, SHA-256 check, Downloads and My models screens. Set `HF_ENDPOINT` to use a mirror.
+- Model downloads from Hugging Face (`src-tauri/src/downloads.rs`): resume after pause or restart, SHA-256 check, Downloads and My models tabs on the Models screen. Set `HF_ENDPOINT` to use a mirror.
 - Auto update (see below).
 - Chat with an agent (`src/lib/agent.ts`): streaming replies, thinking, tool calls with permission, sources. Chats saved in local SQLite.
 - Engine (`src-tauri/src/engine.rs`): starts `coli serve` for a downloaded model (runs `coli import` for GGUF first). Or connect to any OpenAI-compatible server (Settings → Other server).

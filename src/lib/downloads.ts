@@ -121,6 +121,8 @@ function demoStart(spec: DownloadSpec, sizeGB: number): Job {
 export function useDownloads() {
   const [jobs, setJobs] = useState<Map<string, Job>>(new Map());
   const [installed, setInstalled] = useState<InstalledModel[]>([]);
+  /** True once the first read of installed models is over, even if it failed. */
+  const [loaded, setLoaded] = useState(false);
 
   const refreshInstalled = useCallback(async () => {
     setInstalled(isTauri() ? await invoke<InstalledModel[]>("installed_list") : [...demo.installed.values()]);
@@ -147,7 +149,11 @@ export function useDownloads() {
         setJobs(new Map(demo.jobs));
       }
       await refreshInstalled();
-    })().catch(() => {});
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setLoaded(true);
+      });
     return () => {
       alive = false;
       unlisten?.();
@@ -214,7 +220,7 @@ export function useDownloads() {
   }, [jobs]);
   const installedIds = useMemo(() => new Set(installed.map((i) => i.id)), [installed]);
 
-  return { jobs, jobList, installed, installedIds, start, pause, resume, remove, deleteInstalled, openFolder };
+  return { jobs, jobList, installed, installedIds, loaded, start, pause, resume, remove, deleteInstalled, openFolder };
 }
 
 export type Downloads = ReturnType<typeof useDownloads>;
