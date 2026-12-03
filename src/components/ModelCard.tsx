@@ -59,9 +59,9 @@ interface Props {
   /** Memory free right now, in GB. */
   freeGB: number;
   downloads: Downloads;
-  /** Opens the Downloads screen. */
+  /** Opens the Downloads tab. */
   onShowDownloads: () => void;
-  /** Opens the My models screen. */
+  /** Opens the My models tab. */
   onShowInstalled: () => void;
 }
 

@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ChatSidebarContext } from "../components/AppShell";
+import { button } from "../components/button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Markdown } from "../components/Markdown";
 import { BrandTile } from "../components/BrandMark";
@@ -10,7 +13,7 @@ import {
   IconFile,
   IconGlobe,
   IconLink,
-  IconMenu,
+  IconPlay,
   IconPlus,
   IconSend,
   IconSpinner,
@@ -55,7 +58,6 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState("");
   const [permission, setPermission] = useState<PendingPermission | null>(null);
-  const [listOpen, setListOpen] = useState(false);
   const [toDelete, setToDelete] = useState<Conversation | null>(null);
   const [memoryNote, setMemoryNote] = useState<string | null>(null);
   /** "Search the web" switch in the composer: search first, then answer. Stays on until turned off. */
@@ -63,6 +65,7 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
   const abort = useRef<AbortController | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const sidebar = useContext(ChatSidebarContext);
 
   useEffect(() => {
     void getStore().then(async (s) => {
@@ -76,17 +79,17 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
       if (!store || busy) return;
       setActive(c);
       setMessages(c ? await store.listMessages(c.id) : []);
-      setListOpen(false);
       stick.current = true;
     },
     [store, busy],
   );
 
   // Keep the view pinned to the bottom while streaming, unless the user scrolled up.
+  // A hidden screen cannot scroll, so pin again when it comes back.
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages, permission]);
+  }, [messages, permission, sidebar.current]);
 
   const upsert = useCallback((m: ChatMessage) => {
     setMessages((list) => {
@@ -140,6 +143,8 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
       conv = { id: uid(), title: text.slice(0, 60), model: engine.info.label, createdAt: now, updatedAt: now, memoryCursor: 0 };
       await store.saveConversation(conv);
       setActive(conv);
+      // List it now: it is the way back to this chat while the reply is running.
+      setConversations(await store.listConversations());
     }
     const userMsg: ChatMessage = { id: uid(), conversationId: conv.id, role: "user", content: text, createdAt: now };
     await store.saveMessage(userMsg);
@@ -188,8 +193,15 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
   };
 
   const newChat = async () => {
+    sidebar.show();
     if (active) void updateMemory(active, messages, true);
     await openConversation(null);
+  };
+
+  const showConversation = (c: Conversation) => {
+    sidebar.show();
+    // The open chat is already loaded. Reading it again would drop a reply that is still being written.
+    if (c.id !== active?.id) void openConversation(c);
   };
 
   const deleteConversation = async (c: Conversation) => {
@@ -199,38 +211,28 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
     if (active?.id === c.id) await openConversation(null);
   };
 
-  const list = (
-    <ConversationList
-      conversations={conversations}
-      activeId={active?.id ?? null}
-      onNew={newChat}
-      onOpen={openConversation}
-      onDelete={setToDelete}
-      disabled={busy}
-    />
-  );
-
   return (
     <div className="flex h-full min-h-0">
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-zinc-200 bg-white lg:flex dark:border-zinc-800 dark:bg-zinc-900">
-        {list}
-      </aside>
-
-      {listOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Chats">
-          <button type="button" aria-label="Close chats" className="absolute inset-0 bg-zinc-950/40" onClick={() => setListOpen(false)} />
-          <div className="relative flex h-full w-72 max-w-[85vw] flex-col bg-white shadow-xl dark:bg-zinc-900">{list}</div>
-        </div>
-      )}
+      {sidebar.newChat &&
+        createPortal(
+          <NewChatButton onClick={newChat} current={sidebar.current && !active} disabled={busy} />,
+          sidebar.newChat,
+        )}
+      {sidebar.list &&
+        createPortal(
+          <ConversationList
+            conversations={conversations}
+            activeId={active?.id ?? null}
+            current={sidebar.current}
+            onOpen={showConversation}
+            onDelete={setToDelete}
+            disabled={busy}
+          />,
+          sidebar.list,
+        )}
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <EngineBar
-          engine={engine}
-          downloads={downloads}
-          settings={settings}
-          onShowList={() => setListOpen(true)}
-          onOpenSettings={onOpenSettings}
-        />
+        <EngineBar engine={engine} />
 
         <div
           ref={scroller}
@@ -277,50 +279,64 @@ export function ChatScreen({ settings, engine, downloads, onOpenSettings, onBrow
         />
       </section>
 
-      <ConfirmDialog
-        open={toDelete !== null}
-        title="Delete this chat?"
-        confirmText="Delete"
-        danger
-        onCancel={() => setToDelete(null)}
-        onConfirm={() => {
-          if (toDelete) void deleteConversation(toDelete);
-          setToDelete(null);
-        }}
-      >
-        “{toDelete?.title}” will be removed from this computer. Things Credence remembered from it stay in Memory.
-      </ConfirmDialog>
+      {/* On <body>: the delete button is in the sidebar, so this must show while the chat screen is hidden. */}
+      {createPortal(
+        <ConfirmDialog
+          open={toDelete !== null}
+          title="Delete this chat?"
+          confirmText="Delete"
+          danger
+          onCancel={() => setToDelete(null)}
+          onConfirm={() => {
+            if (toDelete) void deleteConversation(toDelete);
+            setToDelete(null);
+          }}
+        >
+          “{toDelete?.title}” will be removed from this computer. Things Credence remembered from it stay in Memory.
+        </ConfirmDialog>,
+        document.body,
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
 
+function NewChatButton(p: { onClick: () => void; current: boolean; disabled: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={p.onClick}
+      disabled={p.disabled}
+      aria-current={p.current ? "page" : undefined}
+      title={p.disabled ? "A reply is still being written. Open that chat to stop it." : undefined}
+      className={`${button(p.current ? "soft" : "secondary", "lg")} w-full`}
+    >
+      <IconPlus width={16} height={16} />
+      New chat
+    </button>
+  );
+}
+
 function ConversationList(p: {
   conversations: Conversation[];
   activeId: string | null;
-  onNew: () => void;
+  /** The chat screen is on show, so the open chat is highlighted. */
+  current: boolean;
   onOpen: (c: Conversation) => void;
   onDelete: (c: Conversation) => void;
   disabled: boolean;
 }) {
   return (
     <>
-      <div className="p-3">
-        <button
-          type="button"
-          onClick={p.onNew}
-          disabled={p.disabled}
-          className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-zinc-200 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-        >
-          <IconPlus width={16} height={16} />
-          New chat
-        </button>
-      </div>
-      <nav aria-label="Chats" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {p.conversations.length === 0 && <p className="px-3 py-2 text-xs text-zinc-400 dark:text-zinc-500">No chats yet.</p>}
+      <h2 id="chats-title" className="px-2.5 pb-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+        Chats
+      </h2>
+      <nav aria-labelledby="chats-title" className="min-h-0 flex-1 overflow-y-auto">
+        {p.conversations.length === 0 && <p className="px-2.5 py-2 text-xs text-zinc-400 dark:text-zinc-500">No chats yet.</p>}
         {p.conversations.map((c) => {
-          const on = c.id === p.activeId;
+          const open = c.id === p.activeId;
+          const on = open && p.current;
           return (
             <div
               key={c.id}
@@ -328,35 +344,36 @@ function ConversationList(p: {
             >
               <button
                 type="button"
-                disabled={p.disabled}
+                disabled={p.disabled && !open}
                 onClick={() => p.onOpen(c)}
-                aria-current={on ? "true" : undefined}
-                className="min-w-0 flex-1 truncate px-3 py-2 text-left text-sm text-zinc-700 disabled:cursor-not-allowed dark:text-zinc-200"
+                aria-current={on ? "page" : undefined}
+                className="min-w-0 flex-1 truncate rounded-lg px-2.5 py-2 text-left text-sm text-zinc-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-zinc-200"
               >
                 {c.title || "New chat"}
               </button>
-              <button
-                type="button"
-                aria-label={`Delete ${c.title}`}
-                onClick={() => p.onDelete(c)}
-                className="mr-1 grid size-7 shrink-0 place-items-center rounded-md text-zinc-400 opacity-100 hover:bg-zinc-200 hover:text-rose-600 lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100 dark:hover:bg-zinc-700"
-              >
-                <IconTrash width={14} height={14} />
-              </button>
+              {/* Not for a chat whose reply is still being written: saving the reply would bring it back. */}
+              {!(p.disabled && open) && (
+                <button
+                  type="button"
+                  aria-label={`Delete ${c.title || "New chat"}`}
+                  onClick={() => p.onDelete(c)}
+                  title="Delete chat"
+                  className="mr-1 grid size-7 shrink-0 place-items-center rounded-lg text-zinc-400 opacity-100 transition hover:bg-rose-100 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-rose-500 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                >
+                  <IconTrash width={14} height={14} />
+                </button>
+              )}
             </div>
           );
         })}
       </nav>
-      <p className="border-t border-zinc-200 px-4 py-3 text-[11px] text-zinc-400 dark:border-zinc-800 dark:text-zinc-500">
-        Chats are saved only on this computer.
-      </p>
     </>
   );
 }
 
 const DOT = { off: "bg-zinc-400", starting: "bg-amber-500 animate-pulse", ready: "bg-emerald-500", error: "bg-rose-500" };
 
-function EngineBar(p: { engine: Engine; downloads: Downloads; settings: Settings; onShowList: () => void; onOpenSettings: () => void }) {
+function EngineBar(p: { engine: Engine }) {
   const { info } = p.engine;
   const text =
     info.state === "ready"
@@ -368,14 +385,6 @@ function EngineBar(p: { engine: Engine; downloads: Downloads; settings: Settings
           : "No model running";
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3 sm:px-4 dark:border-zinc-800 dark:bg-zinc-900">
-      <button
-        type="button"
-        aria-label="Show chats"
-        onClick={p.onShowList}
-        className="grid size-8 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100 lg:hidden dark:hover:bg-zinc-800"
-      >
-        <IconMenu width={18} height={18} />
-      </button>
       <span className={`size-2 shrink-0 rounded-full ${DOT[info.state]}`} />
       <span className="min-w-0 flex-1 truncate text-sm font-medium" title={text}>
         {text}
@@ -384,8 +393,9 @@ function EngineBar(p: { engine: Engine; downloads: Downloads; settings: Settings
         <button
           type="button"
           onClick={() => void p.engine.stop()}
-          className="h-8 shrink-0 rounded-lg border border-zinc-200 px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          className={button("secondary", "sm")}
         >
+          <IconStop width={14} height={14} />
           {info.state === "starting" ? "Cancel" : "Stop model"}
         </button>
       )}
@@ -403,7 +413,7 @@ function EngineSetup(p: {
   const { info } = p.engine;
   const custom = p.settings.engineMode === "custom";
   const setup = setupLabel(useColibri());
-  const btn = "h-9 shrink-0 rounded-lg bg-brand-600 px-3 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50";
+  const btn = `${button("primary")} min-w-20`;
   return (
     <div className="rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6 dark:border-zinc-800 dark:bg-zinc-900">
       <h2 className="text-lg font-semibold">{custom ? "Connect to your model server" : "Start a model to chat"}</h2>
@@ -432,16 +442,12 @@ function EngineSetup(p: {
           <button type="button" className={btn} disabled={info.state === "starting"} onClick={() => void p.engine.connectCustom()}>
             {info.state === "starting" ? "Connecting…" : "Connect"}
           </button>
-          <button
-            type="button"
-            onClick={p.onOpenSettings}
-            className="h-9 rounded-lg border border-zinc-200 px-3 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-          >
+          <button type="button" onClick={p.onOpenSettings} className={button("secondary")}>
             Settings
           </button>
         </div>
       ) : p.downloads.installed.length === 0 ? (
-        <button type="button" className={`${btn} mt-4`} onClick={p.onBrowseModels}>
+        <button type="button" className={`${button("primary", "lg")} mt-4`} onClick={p.onBrowseModels}>
           Download a model first
         </button>
       ) : (
@@ -458,13 +464,8 @@ function EngineSetup(p: {
                   <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{m.quant}</p>
                 </div>
                 <button type="button" className={btn} disabled={info.state === "starting"} onClick={() => void p.engine.start(m)}>
-                  {loading ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <IconSpinner width={14} height={14} /> Starting…
-                    </span>
-                  ) : (
-                    "Start"
-                  )}
+                  {loading ? <IconSpinner width={14} height={14} /> : <IconPlay width={14} height={14} />}
+                  {loading ? "Starting…" : "Start"}
                 </button>
               </li>
             );
@@ -685,14 +686,10 @@ function PermissionCard({ req, onAnswer }: { req: PermissionRequest; onAnswer: (
         </pre>
       )}
       <div className="mt-3 flex gap-2">
-        <button type="button" onClick={() => onAnswer(true)} className="h-9 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700">
+        <button type="button" onClick={() => onAnswer(true)} className={button("primary")}>
           Allow
         </button>
-        <button
-          type="button"
-          onClick={() => onAnswer(false)}
-          className="h-9 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-        >
+        <button type="button" onClick={() => onAnswer(false)} className={button("secondary")}>
           Deny
         </button>
       </div>

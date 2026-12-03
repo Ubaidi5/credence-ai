@@ -1,4 +1,12 @@
-export function ProgressBar({ value, tone = "brand" }: { value: number; tone?: "brand" | "amber" | "rose" | "emerald" }) {
+export function ProgressBar({
+  value,
+  tone = "brand",
+  label,
+}: {
+  value: number;
+  tone?: "brand" | "amber" | "rose" | "emerald";
+  label?: string;
+}) {
   const color = {
     brand: "bg-brand-600",
     amber: "bg-amber-500",
@@ -9,6 +17,7 @@ export function ProgressBar({ value, tone = "brand" }: { value: number; tone?: "
   return (
     <div
       role="progressbar"
+      aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={pct}

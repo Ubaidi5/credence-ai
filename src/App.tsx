@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppShell, NAV, type ScreenId } from "./components/AppShell";
+import { AppShell, type ScreenId } from "./components/AppShell";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { ensureColibri } from "./lib/colibri";
 import { isActive, useDownloads } from "./lib/downloads";
@@ -9,14 +9,11 @@ import { useSettings } from "./lib/settings";
 import { useUpdater } from "./lib/updater";
 import type { HardwareProfile } from "./lib/types";
 import { ChatScreen } from "./screens/ChatScreen";
-import { DownloadsScreen } from "./screens/DownloadsScreen";
 import { MemoryScreen } from "./screens/MemoryScreen";
-import { ModelsScreen } from "./screens/ModelsScreen";
-import { MyModelsScreen } from "./screens/MyModelsScreen";
+import { ModelsScreen, type ModelsTab } from "./screens/ModelsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 
 export default function App() {
-  const [screen, setScreen] = useState<ScreenId>("models");
   const [hw, setHw] = useState<HardwareProfile | null>(null);
   const [scanning, setScanning] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +47,13 @@ export default function App() {
   const hasUpdate = update.status !== "idle" && update.version;
 
   const { settings, update: updateSettings } = useSettings();
+  // null until the first screen is known. An external server is known at once, installed models are not.
+  const [screen, setScreen] = useState<ScreenId | null>(() => (settings.engineMode === "custom" ? "chat" : null));
+  const [modelsTab, setModelsTab] = useState<ModelsTab>("featured");
+  const browseModels = () => {
+    setModelsTab("featured");
+    setScreen("models");
+  };
   const engine = useEngine(settings, hw);
   // Fetch the built-in engine in the background on first launch, so Start is instant later.
   const usesBuiltIn = settings.engineMode === "colibri" && !settings.colibriDir.trim();
@@ -59,17 +63,19 @@ export default function App() {
   const [memoryVersion, setMemoryVersion] = useState(0);
   const downloads = useDownloads();
   const activeDownloads = downloads.jobList.filter((j) => isActive(j.status)).length;
-
-  const title = NAV.find((n) => n.id === screen)?.label ?? "";
+  // Start on Chat when there is a model to chat with. A screen the user already picked stays.
+  const { loaded, installed } = downloads;
+  useEffect(() => {
+    if (loaded) setScreen((s) => s ?? (installed.length > 0 ? "chat" : "models"));
+  }, [loaded, installed.length]);
 
   return (
     <AppShell
       active={screen}
       onSelect={setScreen}
-      title={title}
       engine={{ state: engine.info.state, label: engine.info.label }}
       onEngineClick={() => setScreen("chat")}
-      badges={{ downloads: activeDownloads, "my-models": downloads.installed.length }}
+      badges={{ models: activeDownloads }}
       update={hasUpdate ? { version: update.version!, onOpen: () => setUpdateOpen(true) } : null}
     >
       {screen === "models" && (
@@ -79,15 +85,8 @@ export default function App() {
           error={error}
           onRescan={rescan}
           downloads={downloads}
-          onShowDownloads={() => setScreen("downloads")}
-          onShowInstalled={() => setScreen("my-models")}
-        />
-      )}
-      {screen === "downloads" && <DownloadsScreen downloads={downloads} onBrowse={() => setScreen("models")} />}
-      {screen === "my-models" && (
-        <MyModelsScreen
-          downloads={downloads}
-          onBrowse={() => setScreen("models")}
+          tab={modelsTab}
+          onTabChange={setModelsTab}
           onChat={(m) => {
             setScreen("chat");
             if (settings.engineMode === "colibri") void engine.start(m);
@@ -101,7 +100,7 @@ export default function App() {
           engine={engine}
           downloads={downloads}
           onOpenSettings={() => setScreen("settings")}
-          onBrowseModels={() => setScreen("models")}
+          onBrowseModels={browseModels}
           onMemoryChanged={() => setMemoryVersion((v) => v + 1)}
         />
       </div>

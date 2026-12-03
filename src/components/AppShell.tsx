@@ -1,18 +1,42 @@
-import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
-import { IconBox, IconBrain, IconChat, IconClose, IconDownload, IconMenu, IconModels, IconSettings } from "./icons";
+import { createContext, useEffect, useRef, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
+import { IconBrain, IconClose, IconDownload, IconMenu, IconModels, IconSettings } from "./icons";
 import { BrandTile } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 
-export type ScreenId = "chat" | "models" | "my-models" | "downloads" | "memory" | "settings";
+export type ScreenId = "chat" | "models" | "memory" | "settings";
 
-export const NAV: { id: ScreenId; label: string; icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
-  { id: "chat", label: "Chat", icon: IconChat },
-  { id: "models", label: "Models", icon: IconModels },
-  { id: "my-models", label: "My models", icon: IconBox },
-  { id: "downloads", label: "Downloads", icon: IconDownload },
+interface NavItem {
+  id: ScreenId;
+  label: string;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  /** Sits at the bottom of the sidebar, below the chats. */
+  footer?: boolean;
+  /** Read after the badge number by screen readers. */
+  badgeLabel?: string;
+}
+
+/** Sidebar links. Chat has no entry: "New chat" and the chat list open it. */
+const NAV: NavItem[] = [
+  { id: "models", label: "Models", icon: IconModels, badgeLabel: "active downloads" },
   { id: "memory", label: "Memory", icon: IconBrain },
-  { id: "settings", label: "Settings", icon: IconSettings },
+  { id: "settings", label: "Settings", icon: IconSettings, footer: true },
 ];
+
+export const screenTitle = (id: ScreenId) => NAV.find((n) => n.id === id)?.label ?? "Chat";
+
+/** The sidebar places that the chat screen fills, so chat state can stay inside it. */
+export interface ChatSidebar {
+  /** Where the "New chat" button goes. */
+  newChat: HTMLElement | null;
+  /** Where the chat list goes. */
+  list: HTMLElement | null;
+  /** The chat screen is on show. */
+  current: boolean;
+  /** Switches to the chat screen and closes the menu. */
+  show: () => void;
+}
+
+export const ChatSidebarContext = createContext<ChatSidebar>({ newChat: null, list: null, current: false, show: () => {} });
 
 function Logo() {
   return (
@@ -25,10 +49,16 @@ function Logo() {
 
 type Badges = Partial<Record<ScreenId, number>>;
 
-function NavList({ active, onSelect, badges }: { active: ScreenId; onSelect: (id: ScreenId) => void; badges?: Badges }) {
+interface NavProps {
+  active: ScreenId | null;
+  onSelect: (id: ScreenId) => void;
+  badges?: Badges;
+}
+
+function NavList({ items, label, active, onSelect, badges }: NavProps & { items: NavItem[]; label: string }) {
   return (
-    <nav aria-label="Main" className="flex flex-col gap-0.5">
-      {NAV.map(({ id, label, icon: Icon }) => {
+    <nav aria-label={label} className="flex flex-col gap-0.5">
+      {items.map(({ id, label, icon: Icon, badgeLabel }) => {
         const on = id === active;
         return (
           <button
@@ -53,6 +83,7 @@ function NavList({ active, onSelect, badges }: { active: ScreenId; onSelect: (id
                 }`}
               >
                 {badges[id]}
+                {badgeLabel && <span className="sr-only"> {badgeLabel}</span>}
               </span>
             )}
           </button>
@@ -67,10 +98,10 @@ export type EngineDisplay = { state: "off" | "starting" | "ready" | "error"; lab
 const PILL_DOT = { off: "bg-zinc-400", starting: "bg-amber-500 animate-pulse", ready: "bg-emerald-500", error: "bg-rose-500" };
 const PILL_TEXT = { off: "no model", starting: "loading…", ready: "ready", error: "error" };
 const PILL_HELP = {
-  off: "No model is running. Open Chat to start one.",
+  off: "No model is running. Click to start one.",
   starting: "The model is loading.",
   ready: "Ready to chat.",
-  error: "The model could not run. Open Chat for details.",
+  error: "The model could not run. Click for details.",
 };
 
 function EnginePill({ engine, onClick }: { engine: EngineDisplay; onClick?: () => void }) {
@@ -106,27 +137,100 @@ function UpdateButton({ version, onClick }: { version: string; onClick: () => vo
   );
 }
 
+type Update = { version: string; onOpen: () => void } | null | undefined;
+
+/** Everything below the logo. The desktop sidebar and the narrow-screen drawer share it. */
+function SidebarBody({
+  update,
+  newChatRef,
+  listRef,
+  ...nav
+}: NavProps & {
+  update: Update;
+  newChatRef: (el: HTMLElement | null) => void;
+  listRef: (el: HTMLElement | null) => void;
+}) {
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <div ref={newChatRef} />
+        <NavList {...nav} label="Main" items={NAV.filter((n) => !n.footer)} />
+      </div>
+      {/* The chats take the free height and scroll. On very short windows the whole sidebar scrolls. */}
+      <div ref={listRef} className="flex min-h-32 flex-1 flex-col" />
+      <div className="flex flex-col gap-3">
+        <NavList {...nav} label="App" items={NAV.filter((n) => n.footer)} />
+        {update && <UpdateButton version={update.version} onClick={update.onOpen} />}
+        <p className="px-2.5 text-[11px] leading-relaxed text-zinc-400 dark:text-zinc-500">
+          Your chats stay on this computer.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** A native modal dialog: it traps focus, closes on Escape and gives focus back. */
+function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Menu"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClose={onClose}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-zinc-900 backdrop:bg-zinc-950/40 md:hidden dark:text-zinc-100"
+    >
+      {open && (
+        <div className="flex h-full">
+          <div className="flex h-full w-72 max-w-[85vw] flex-col gap-4 overflow-y-auto bg-white px-3 py-4 shadow-xl dark:bg-zinc-900">
+            {children}
+          </div>
+          {/* Tapping outside closes. Keyboard users have Escape and the close button. */}
+          <div aria-hidden className="flex-1" onClick={onClose} />
+        </div>
+      )}
+    </dialog>
+  );
+}
+
 interface Props {
-  active: ScreenId;
+  /** null while the first screen is still being chosen. */
+  active: ScreenId | null;
   onSelect: (id: ScreenId) => void;
-  title: string;
   engine: EngineDisplay;
   onEngineClick?: () => void;
   /** Small counters next to nav items, e.g. active downloads. */
   badges?: Badges;
   /** Shown at the bottom of the sidebar when a new version exists. */
-  update?: { version: string; onOpen: () => void } | null;
+  update?: Update;
   children: ReactNode;
 }
 
-export function AppShell({ active, onSelect, title, engine, onEngineClick, badges, update, children }: Props) {
+export function AppShell({ active, onSelect, engine, onEngineClick, badges, update, children }: Props) {
   const [drawer, setDrawer] = useState(false);
+  const [sideNewChat, setSideNewChat] = useState<HTMLElement | null>(null);
+  const [sideList, setSideList] = useState<HTMLElement | null>(null);
+  const [drawerNewChat, setDrawerNewChat] = useState<HTMLElement | null>(null);
+  const [drawerList, setDrawerList] = useState<HTMLElement | null>(null);
 
+  // A window widened past md shows the sidebar, so the drawer has to give the chats back.
   useEffect(() => {
     if (!drawer) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const wide = window.matchMedia("(min-width: 48rem)");
+    const onChange = () => wide.matches && setDrawer(false);
+    onChange();
+    wide.addEventListener("change", onChange);
+    return () => wide.removeEventListener("change", onChange);
   }, [drawer]);
 
   const select = (id: ScreenId) => {
@@ -134,64 +238,68 @@ export function AppShell({ active, onSelect, title, engine, onEngineClick, badge
     setDrawer(false);
   };
 
+  const chat: ChatSidebar = {
+    newChat: drawerNewChat ?? sideNewChat,
+    list: drawerList ?? sideList,
+    current: active === "chat",
+    show: () => select("chat"),
+  };
+
   return (
     <div className="flex h-dvh overflow-hidden">
       {/* Sidebar: always visible from md (768px) up. */}
-      <aside className="hidden w-60 shrink-0 flex-col gap-6 border-r border-zinc-200 bg-white px-3 py-4 md:flex dark:border-zinc-800 dark:bg-zinc-900">
+      <aside className="hidden w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-zinc-200 bg-white px-3 py-4 md:flex dark:border-zinc-800 dark:bg-zinc-900">
         <div className="px-1.5">
           <Logo />
         </div>
-        <NavList active={active} onSelect={select} badges={badges} />
-        <div className="mt-auto flex flex-col gap-3">
-          {update && <UpdateButton version={update.version} onClick={update.onOpen} />}
-          <p className="px-2.5 text-[11px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Your chats stay on this computer.
-          </p>
-        </div>
+        <SidebarBody
+          active={active}
+          onSelect={select}
+          badges={badges}
+          update={update}
+          newChatRef={setSideNewChat}
+          listRef={setSideList}
+        />
       </aside>
 
       {/* Drawer below md. */}
-      {drawer && (
-        <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+      <Drawer open={drawer} onClose={() => setDrawer(false)}>
+        <div className="flex items-center justify-between px-1.5">
+          <Logo />
           <button
             type="button"
             aria-label="Close menu"
-            className="absolute inset-0 bg-zinc-950/40"
             onClick={() => setDrawer(false)}
-          />
-          <div className="relative flex h-full w-72 max-w-[85vw] flex-col gap-6 bg-white px-3 py-4 shadow-xl dark:bg-zinc-900">
-            <div className="flex items-center justify-between px-1.5">
-              <Logo />
-              <button
-                type="button"
-                aria-label="Close menu"
-                onClick={() => setDrawer(false)}
-                className="grid size-9 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              >
-                <IconClose />
-              </button>
-            </div>
-            <NavList active={active} onSelect={select} badges={badges} />
-            {update && (
-              <div className="mt-auto">
-                <UpdateButton
-                  version={update.version}
-                  onClick={() => {
-                    setDrawer(false);
-                    update.onOpen();
-                  }}
-                />
-              </div>
-            )}
-          </div>
+            className="grid size-9 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <IconClose />
+          </button>
         </div>
-      )}
+        <SidebarBody
+          active={active}
+          onSelect={select}
+          badges={badges}
+          update={
+            update && {
+              version: update.version,
+              onOpen: () => {
+                setDrawer(false);
+                update.onOpen();
+              },
+            }
+          }
+          newChatRef={setDrawerNewChat}
+          listRef={setDrawerList}
+        />
+      </Drawer>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white/80 px-4 backdrop-blur sm:px-6 dark:border-zinc-800 dark:bg-zinc-900/80">
           <button
             type="button"
             aria-label="Open menu"
+            aria-haspopup="dialog"
+            aria-expanded={drawer}
             onClick={() => setDrawer(true)}
             className="relative -ml-2 grid size-9 place-items-center rounded-lg text-zinc-600 hover:bg-zinc-100 md:hidden dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
@@ -200,10 +308,12 @@ export function AppShell({ active, onSelect, title, engine, onEngineClick, badge
               <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-brand-600 ring-2 ring-white dark:ring-zinc-900" />
             )}
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
+          <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{active && screenTitle(active)}</h1>
           <EnginePill engine={engine} onClick={onEngineClick} />
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <ChatSidebarContext value={chat}>{children}</ChatSidebarContext>
+        </main>
       </div>
     </div>
   );

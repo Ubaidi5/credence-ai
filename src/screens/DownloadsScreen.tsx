@@ -1,81 +1,119 @@
+import { button } from "../components/button";
 import { ProgressBar } from "../components/ProgressBar";
-import { IconClose, IconDownload, IconPause, IconPlay } from "../components/icons";
+import { IconCheck, IconClose, IconDownload, IconPause, IconPlay, IconSpinner, IconWarn } from "../components/icons";
 import { isActive, type Downloads, type Job } from "../lib/downloads";
 import { bytes, speed, timeLeft } from "../lib/format";
 
-const STATUS_TEXT: Record<Job["status"], string> = {
-  queued: "Starting…",
-  downloading: "Downloading",
-  paused: "Paused",
-  verifying: "Checking file…",
-  done: "Installed",
-  error: "Failed",
-};
+const BRAND = "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-400";
+
+/** How each state looks: its words, its colour and its icon. */
+const STATUS = {
+  queued: { text: "Starting…", tone: "brand", chip: BRAND, icon: IconSpinner },
+  downloading: { text: "Downloading", tone: "brand", chip: BRAND, icon: IconDownload },
+  verifying: { text: "Checking file…", tone: "brand", chip: BRAND, icon: IconSpinner },
+  paused: {
+    text: "Paused",
+    tone: "amber",
+    chip: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300",
+    icon: IconPause,
+  },
+  error: {
+    text: "Failed",
+    tone: "rose",
+    chip: "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300",
+    icon: IconWarn,
+  },
+  done: {
+    text: "Installed",
+    tone: "emerald",
+    chip: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+    icon: IconCheck,
+  },
+} as const;
 
 function JobRow({ job, downloads }: { job: Job; downloads: Downloads }) {
   const frac = job.totalBytes ? job.doneBytes / job.totalBytes : 0;
-  const active = isActive(job.status);
-  const tone = job.status === "error" ? "rose" : job.status === "paused" ? "amber" : job.status === "done" ? "emerald" : "brand";
+  const status = STATUS[job.status];
+  const StatusIcon = status.icon;
   const left = job.bytesPerSec ? timeLeft((job.totalBytes - job.doneBytes) / job.bytesPerSec) : "";
-
-  const iconBtn =
-    "grid size-9 shrink-0 place-items-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800";
+  const canPause = isActive(job.status) && job.status !== "verifying";
+  const canResume = job.status === "paused" || job.status === "error";
+  const canCancel = job.status !== "done" && job.status !== "verifying";
+  const name = `${job.spec.name} ${job.spec.quant}`;
 
   return (
-    <li className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 dark:border-zinc-800 dark:bg-zinc-900">
+    <li className="flex flex-col gap-3 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{job.spec.name}</p>
           <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-            {job.spec.quant} · {STATUS_TEXT[job.status]}
+            {job.spec.quant}
+            {job.status === "done" && job.totalBytes > 0 && ` · ${bytes(job.totalBytes)}`}
           </p>
         </div>
-        <div className="flex gap-2">
-          {active && job.status !== "verifying" && (
-            <button type="button" aria-label="Pause" title="Pause" className={iconBtn} onClick={() => downloads.pause(job.id)}>
-              <IconPause width={16} height={16} />
-            </button>
-          )}
-          {(job.status === "paused" || job.status === "error") && (
-            <button type="button" aria-label="Resume" title="Resume" className={iconBtn} onClick={() => downloads.resume(job)}>
-              <IconPlay width={16} height={16} />
-            </button>
-          )}
-          {job.status !== "done" && job.status !== "verifying" && (
-            <button
-              type="button"
-              aria-label="Cancel download"
-              title="Cancel and delete"
-              className={iconBtn}
-              onClick={() => downloads.remove(job.id)}
-            >
-              <IconClose width={16} height={16} />
-            </button>
-          )}
-        </div>
+        <span
+          className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold ${status.chip}`}
+        >
+          <StatusIcon width={12} height={12} strokeWidth={2.25} />
+          {status.text}
+        </span>
       </div>
 
+      {job.status !== "done" && <ProgressBar value={frac} tone={status.tone} label={`${name} download`} />}
+
+      {job.error && (
+        <p role="alert" className="rounded-xl bg-rose-50 p-3 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+          {job.error}
+        </p>
+      )}
+
       {job.status !== "done" && (
-        <div className="mt-4">
-          <ProgressBar value={frac} tone={tone} />
-          <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-            <span>
-              {job.totalBytes ? `${bytes(job.doneBytes)} of ${bytes(job.totalBytes)}` : "Getting file list…"}
-            </span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="min-w-0 flex-1 basis-48 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+            {job.totalBytes ? (
+              <>
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">{Math.floor(frac * 100)}%</span>
+                {` · ${bytes(job.doneBytes)} of ${bytes(job.totalBytes)}`}
+              </>
+            ) : (
+              "Getting file list…"
+            )}
             {job.status === "downloading" && job.bytesPerSec > 0 && (
               <span>
-                {speed(job.bytesPerSec)}
+                {` · ${speed(job.bytesPerSec)}`}
                 {left && ` · ${left}`}
               </span>
             )}
-          </div>
+          </p>
+          {(canPause || canResume || canCancel) && (
+            <div className="ml-auto flex items-center gap-1">
+              {canCancel && (
+                <button
+                  type="button"
+                  aria-label={`Cancel ${name}`}
+                  title="Stop and delete the downloaded part"
+                  className={button("quietDanger")}
+                  onClick={() => downloads.remove(job.id)}
+                >
+                  <IconClose width={14} height={14} />
+                  Cancel
+                </button>
+              )}
+              {/* One button that swaps its words, so keyboard focus stays on it. */}
+              {(canPause || canResume) && (
+                <button
+                  type="button"
+                  aria-label={`${canPause ? "Pause" : job.status === "error" ? "Retry" : "Resume"} ${name}`}
+                  className={`${button(canPause ? "secondary" : "primary")} min-w-24`}
+                  onClick={() => void (canPause ? downloads.pause(job.id) : downloads.resume(job))}
+                >
+                  {canPause ? <IconPause width={14} height={14} /> : <IconPlay width={14} height={14} />}
+                  {canPause ? "Pause" : job.status === "error" ? "Retry" : "Resume"}
+                </button>
+              )}
+            </div>
+          )}
         </div>
-      )}
-
-      {job.error && (
-        <p className="mt-3 rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-          {job.error}
-        </p>
       )}
     </li>
   );
@@ -87,8 +125,8 @@ export function DownloadsScreen({ downloads, onBrowse }: { downloads: Downloads;
 
   if (downloads.jobList.length === 0) {
     return (
-      <div className="grid h-full place-items-center px-4 py-10">
-        <div className="max-w-sm text-center">
+      <div className="rounded-2xl border border-dashed border-zinc-200 px-4 py-12 dark:border-zinc-800">
+        <div className="mx-auto max-w-sm text-center">
           <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400">
             <IconDownload />
           </div>
@@ -97,7 +135,7 @@ export function DownloadsScreen({ downloads, onBrowse }: { downloads: Downloads;
           <button
             type="button"
             onClick={onBrowse}
-            className="mt-5 h-9 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700"
+            className={`${button("primary", "lg")} mt-5`}
           >
             Browse models
           </button>
@@ -107,7 +145,7 @@ export function DownloadsScreen({ downloads, onBrowse }: { downloads: Downloads;
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
+    <div className="flex flex-col gap-6">
       {jobs.length > 0 && (
         <section className="flex flex-col gap-3">
           <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">In progress</h2>

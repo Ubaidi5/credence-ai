@@ -1,4 +1,6 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { button } from "./button";
+import { IconTrash, IconWarn } from "./icons";
 
 interface Props {
   open: boolean;
@@ -12,6 +14,9 @@ interface Props {
 
 export function ConfirmDialog({ open, title, children, confirmText, danger, onConfirm, onCancel }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Several of these are mounted at once, so each needs its own ids.
+  const id = useId();
+  const Icon = confirmText === "Delete" ? IconTrash : IconWarn;
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -26,32 +31,37 @@ export function ConfirmDialog({ open, title, children, confirmText, danger, onCo
         e.preventDefault();
         onCancel();
       }}
-      aria-labelledby="confirm-title"
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl backdrop:bg-zinc-950/50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-text`}
+      // A click on the dialog itself, not its content, is a click on the dimmed backdrop.
+      onClick={(e) => e.target === e.currentTarget && onCancel()}
+      className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl backdrop:bg-zinc-950/50 backdrop:backdrop-blur-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
     >
-      <div className="p-5 sm:p-6">
-        <h2 id="confirm-title" className="text-lg font-semibold">
-          {title}
-        </h2>
-        <div className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{children}</div>
-      </div>
-      <div className="flex flex-col-reverse gap-2 border-t border-zinc-200 px-5 py-4 sm:flex-row sm:justify-end sm:px-6 dark:border-zinc-800">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="h-9 rounded-lg border border-zinc-200 px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={onConfirm}
-          className={`h-9 rounded-lg px-4 text-sm font-medium text-white ${
-            danger ? "bg-rose-600 hover:bg-rose-700" : "bg-brand-600 hover:bg-brand-700"
+      <div className="flex flex-col items-center p-5 text-center">
+        <span
+          className={`grid size-10 place-items-center rounded-full ${
+            danger
+              ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400"
+              : "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
           }`}
         >
-          {confirmText}
-        </button>
+          <Icon width={18} height={18} />
+        </span>
+        <h2 id={`${id}-title`} className="mt-3 text-base font-semibold tracking-tight break-words">
+          {title}
+        </h2>
+        <div id={`${id}-text`} className="mt-2 text-sm leading-relaxed break-words text-zinc-500 dark:text-zinc-400">
+          {children}
+        </div>
+        {/* Cancel comes first, so the keyboard lands on the safe choice. */}
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <button type="button" onClick={onCancel} className={`${button("secondary")} min-w-24`}>
+            Cancel
+          </button>
+          <button type="button" onClick={onConfirm} className={`${button(danger ? "danger" : "primary")} min-w-24`}>
+            {confirmText}
+          </button>
+        </div>
       </div>
     </dialog>
   );
